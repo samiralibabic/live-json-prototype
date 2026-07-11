@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "conversation_id": "default",
+  "updated_at": "2026-01-01T00:00:00.000Z",
+  "state": {
+    "working_self": {
+      "active_topics": [],
+      "open_loops": [],
+      "user_model": {
+        "preferences": [],
+        "goals": [],
+        "traits": []
+      },
+      "affect_model": {
+        "user_emotion_estimate": 0,
+        "relationship_depth": 0.1
+      },
+      "current_goal": null,
+      "active_tool_goal": null,
+      "active_policies": [],
+      "working_beliefs": []
+    },
+    "recent_conversation": [],
+    "memory_index": [],
+    "deep_memory": [],
+    "recent_tool_runs": [],
+    "archived_tool_runs": [],
+    "compactions": []
+  }
+}

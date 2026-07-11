@@ -1,98 +1,121 @@
 # Live JSON Conversation Prototype
 
-A runnable prototype for the design you described:
+A runnable prototype for a persistent conversational system with one local canonical JSON state. OpenAI receives bounded foreground context, selectively recalls deep memory, and proposes validated state updates.
 
-- one canonical JSON state
-- model sees the whole current state every turn
-- model returns a natural reply plus state operations
-- harness validates and applies those operations
-- compaction can archive or summarize older turns without breaking continuity
+## Architecture
 
-## What is included
+Each user turn follows an orientation-first flow:
 
-- `server.js` — tiny Node server with API + static UI
-- `src/engine.js` — turn loop
-- `src/openaiModel.js` — optional OpenAI structured-output adapter
-- `src/mockModel.js` — local no-key mock mode for immediate testing
-- `src/applyOps.js` — patch application engine
-- `src/validate.js` — output + op validation
-- `kernel/guard.js` — protected editable-path allowlist
-- `kernel/snapshot.js` — last-good snapshot storage + rollback
-- `kernel/patch.js` — tool execution + patch/smoke/rollback flow
-- `public/` — browser UI for chatting and inspecting the live JSON
-- `data/conversations/default.json` — persisted canonical state
+1. The harness appends the user message to `recent_conversation`.
+2. The orientation pass receives the incoming message, `working_self`, recent conversation, memory index, recent tool runs, and tool context. It does not receive `deep_memory`.
+3. Orientation can return an assistant response directly, request a selective `recall_plan`, or call a code tool. Tool results are recorded and the pass continues.
+4. When orientation requests recall, only the selected deep-memory entries are supplied to the response pass. The response pass can recall more memory, call tools, or return the final assistant response.
+5. The harness validates the response and operations, applies the operations, merges `next_working_self`, appends the assistant message, enforces foreground bounds, snapshots the prior state, and atomically saves the new state.
 
-## Quick start
+This is not always two OpenAI requests: an orientation pass can produce an assistant response without a separate response pass.
+
+## Included Files
+
+- `server.js` - Node HTTP server, API, static UI, and `.env` loading.
+- `src/engine.js` - turn orchestration, recall flow, tool loop, and state commits.
+- `src/openaiModel.js` - OpenAI structured-output adapter.
+- `src/state.js` - state initialization, validation, snapshots, and atomic persistence.
+- `src/applyOps.js` - state operation application and foreground bounds.
+- `src/validate.js` - model output, tool-call, and operation validation.
+- `kernel/` - restricted code-tool execution, code snapshots, and rollback.
+- `public/` - browser chat and live-state inspector.
+- `data/conversations/default.example.json` - sanitized initial-state example.
+
+## Requirements
+
+- Node.js 20 or newer
+- An OpenAI API key
+- An OpenAI model that supports strict JSON-schema structured outputs
+
+## Setup
+
+Install dependencies and configure OpenAI:
+
+```bash
+npm install
+```
+
+Create a local `.env` file:
+
+```bash
+OPENAI_API_KEY=your_key_here
+OPENAI_MODEL=your_structured_output_model_here
+```
+
+Start the server:
 
 ```bash
 npm start
 ```
 
-Then open:
+Then open `http://localhost:3000`.
 
-```text
-http://localhost:3000
-```
+OpenAI is the only runtime model adapter in this revision. There is no mock mode or `LIVE_JSON_PROVIDER` switch.
 
-By default the app runs in `mock` mode, so you can test the full loop without any API key.
+## State Persistence
 
-## OpenAI mode
+The default canonical state is `data/conversations/default.json`. It is created automatically with an empty schema-valid state when it does not exist. It is intentionally ignored by Git because it can contain conversation and user-model data; use `default.example.json` as a safe reference.
 
-Set environment variables before starting:
+To run against an isolated state file, export `LIVE_JSON_STATE_FILE` before starting Node:
 
 ```bash
-export LIVE_JSON_PROVIDER=openai
-export OPENAI_API_KEY=your_key_here
-export OPENAI_MODEL=your_structured_output_model_here
-npm start
+LIVE_JSON_STATE_FILE=../data/conversations/local.json npm start
 ```
 
-Notes:
+`LIVE_JSON_STATE_FILE` is read while modules initialize, so set it in the shell rather than relying on `.env`.
 
-- Leave `LIVE_JSON_PROVIDER` unset or set it to `mock` for local testing.
-- The OpenAI adapter expects a model that supports JSON-schema structured outputs.
-- The harness still validates model output before it becomes canonical state.
-- Optional: set `LIVE_JSON_STATE_FILE` to use a different JSON file (useful for isolated test runs).
+Before a model-driven save, the current state file is copied to `data/snapshots/state/<timestamp>/`. Those snapshots are local history only; there is no state-snapshot restoration API. Code-patch rollback is separate: a successful patch saves `data/snapshots/last-good.json`, which powers `rollback_last_good`.
+
+## OpenAI Reliability Checks
+
+The adapter uses Chat Completions with strict JSON-schema output and a temperature of `0.4`. It logs request metadata and response previews, retries malformed or protocol-invalid responses once, and rejects assistant messages that look like embedded protocol JSON.
 
 ## HTTP API
 
 ### `GET /api/state`
-Return the current canonical JSON state.
+
+Returns the current loaded canonical state.
 
 ### `POST /api/chat`
-Body:
+
+Request body:
 
 ```json
 { "message": "hello" }
 ```
 
-Returns:
-
-- assistant message
-- structured model output
-- updated canonical state
+Returns the assistant message, validated model output, tool context, and updated state.
 
 ### `POST /api/reset`
-Reset to a clean initial state.
+
+Replaces the canonical state with a clean initial state.
 
 ### `GET /api/export`
-Return the raw saved JSON.
 
-## Implemented operations
+Returns the current loaded state serialized as JSON.
 
-- `update_props`
-- `set_working_state`
-- `archive_items`
-- `compress_span`
-- `merge_items`
-- `drop_items` (implemented but guarded; not used by default)
+## State Operations
 
-## Safe self-patching (v1)
+The model can propose these validated operations:
 
-The same conversation loop can now call a small internal code-tool set.
-Tool calls are tracked as first-class state transitions in `state.tool_runs`.
+- `update_working_self`
+- `create_memory_index_entry`
+- `archive_to_deep_memory`
+- `reorder_memory_index`
+- `drop_memory_index_entry`
+- `update_deep_memory_entry`
+- `drop_deep_memory_entry`
 
-Available tools:
+Archival is model-directed. When foreground limits are exceeded, the harness retains the newest 60 conversation items, the newest 8 recent tool runs, and at most 200 memory-index entries.
+
+## Restricted Code Tools
+
+The conversation loop can request these internal tools:
 
 - `read_file(path)`
 - `search_code(query)`
@@ -101,70 +124,20 @@ Available tools:
 - `rollback_last_good()`
 - `list_files(path)`
 
-Patch flow:
+Patches are limited to the allowlisted files in `kernel/guard.js`. Each patch is snapshotted, smoke-tested, and restored automatically if the patch or test fails. Tool runs are kept in `recent_tool_runs`; older runs are moved to `archived_tool_runs`.
 
-1. model reads/searches files
-2. model proposes unified diff for one file
-3. kernel checks allowlist
-4. snapshot is created for target file
-5. patch is applied
-6. smoke test runs
-7. on failure, rollback is automatic
+## Test
 
-Conversation loop with tools:
+The smoke test resets its selected state file, so run it against a disposable path:
 
-1. user message is appended to `state.conversation`
-2. model returns either assistant output or one `tool_call`
-3. on `tool_call`, harness executes the tool and appends a `tool_run` record
-4. harness updates `working_state.last_tool_run_id` and re-calls the model
-5. loop continues until model returns a normal assistant reply with `next_state`
+```bash
+LIVE_JSON_STATE_FILE=../data/conversations/smoke-test.json npm run test:smoke
+```
 
-State commit path:
+## Limitations
 
-- The model owns `file.state` (not raw JSON text patching).
-- On final assistant output, the harness parses and validates `next_state` (JSON string for full `state` replacement), snapshots current file, and atomically writes the replacement state.
-- Hard guards are enforced during save: unique ids, newest user turn retention, current-turn tool-run retention, and size limits.
-
-Editable file allowlist (v1):
-
-- `src/constants.js`
-- `src/validate.js`
-- `src/applyOps.js`
-- `src/openaiModel.js`
-- `public/app.js`
-- `public/styles.css`
-
-Everything in `kernel/` is protected and not patchable.
-
-## Design choices
-
-### Why patch-out instead of full-state-out?
-Because it is safer.
-
-You wanted one live JSON that the model owns. This prototype keeps that exact idea, but the model edits it through operations. That gives you:
-
-- easier validation
-- easier rollback
-- less whole-state drift
-- a cleaner audit trail
-
-### Why keep mock mode?
-So you can test the full harness, UI, state evolution, and compaction behavior immediately without depending on provider credentials.
-
-## Limitations of this prototype
-
-- It is a prototype, not a hardened production memory system.
-- There is no auth, multi-user support, database, or background processing.
-- The mock model is deliberately simple.
-- The OpenAI adapter is optional and not tested inside this environment because no user API key is available here.
-- There is no token-count-based compaction yet; compaction is heuristic.
-- The canonical state can still grow too large if you disable or weaken compaction.
-
-## Good next steps
-
-1. add token-budget measurement
-2. add revision history / rollback snapshots
-3. separate observed facts from inferred meaning more explicitly
-4. add a memory-op audit log in the UI
-5. add provider adapters beyond OpenAI
-6. move persistence from JSON file to SQLite or Postgres
+- This is a prototype, not a hardened production memory system.
+- There is no authentication, multi-user support, database, or background processing.
+- The server exposes conversation state through its local API; do not deploy it publicly without access controls.
+- The smoke test covers state, operations, and output validation, but not live OpenAI calls, recall orchestration, or snapshot restoration.
+- State snapshots have no retention policy, inspection UI, or restoration workflow.

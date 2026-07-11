@@ -1,0 +1,18 @@
+{
+  "name": "live-json-conversation-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Single-canonical-JSON continuous conversation prototype",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test:smoke": "node scripts/smoke-test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^17.3.1"
+  }
+}

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live JSON Conversation Prototype</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="layout">
+      <section class="panel chat-panel">
+        <div class="toolbar">
+          <h1>Live JSON Conversation Prototype</h1>
+          <div class="actions">
+            <button id="viewModeBtn" type="button">Normie View</button>
+            <button id="resetBtn">Reset</button>
+          </div>
+        </div>
+        <div id="chat" class="chat"></div>
+        <form id="composer" class="composer">
+          <textarea id="messageInput" rows="4" placeholder="Type your message..."></textarea>
+          <button type="submit">Send</button>
+        </form>
+        <div id="status" class="status"></div>
+        <div id="toolStatus" class="tool-status"></div>
+      </section>
+      <section class="panel state-panel">
+        <div class="toolbar small">
+          <h2>Canonical state</h2>
+          <a href="/api/export" target="_blank" rel="noreferrer">Open raw JSON</a>
+        </div>
+        <pre id="stateView" class="state-view"></pre>
+      </section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
